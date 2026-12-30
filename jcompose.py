@@ -100,6 +100,30 @@ def deep_merge(a, b):
     return b
 
 
+def select(data, filt, directive, file):
+    """
+    Applies the jq filter of a directive and checks that it selects something.
+    jq returns null for a missing key, which would hide typos in the filter.
+    """
+    value = run_jq_filter(data, filt)
+    if filt and value is None:
+        raise RuntimeError(
+            f"In {file}: '{directive}' selects nothing (null or empty result). "
+            f"Check the filter for typos, or give a default with '//'"
+        )
+    return value
+
+
+def apply_overlay(base, overlay, directive, file):
+    """Merges the keys written next to a directive into the value it selects."""
+    if not isinstance(base, dict):
+        raise RuntimeError(
+            f"In {file}: cannot merge local keys {list(overlay)} into "
+            f"'{directive}', which gives a {type(base).__name__}, not an object"
+        )
+    return deep_merge(base, overlay)
+
+
 def contains_key(data, key):
     """True if any dict in the tree has the given key."""
     if isinstance(data, dict):
@@ -251,7 +275,8 @@ class RefResolver:
             self.log(f"[ref] {expr} (in {self.file})")
             self.stack.append(expr)
             try:
-                value = self.resolve(run_jq_filter(self.root, expr))
+                value = self.resolve(
+                    select(self.root, expr, f"{REF_KEY}: {expr}", self.file))
             finally:
                 self.stack.pop()
             self.cache[expr] = copy.deepcopy(value)
@@ -261,7 +286,7 @@ class RefResolver:
         if mode == "replace" or not overlay:
             return value
 
-        return deep_merge(value, overlay)
+        return apply_overlay(value, overlay, f"{REF_KEY}: {expr}", self.file)
 
 ########################################
 # Composer
@@ -354,17 +379,18 @@ class Composer:
                 base = self.expand_file(resolved, stack + [str(resolved)])
 
                 # apply jq filter
-                base = run_jq_filter(base, filt)
+                directive = f"{INCLUDE_KEY}: {data[INCLUDE_KEY]}"
+                base = select(base, filt, directive, current_file)
 
                 overlay = {k: v for k, v in data.items() if k != INCLUDE_KEY}
 
                 if mode == "replace" or not overlay:
                     return base
 
-                return deep_merge(base, {
+                return apply_overlay(base, {
                     k: self.expand_includes(v, current_file, stack)
                     for k, v in overlay.items()
-                })
+                }, directive, current_file)
 
             # normal dict (including unresolved @ref nodes)
             return {

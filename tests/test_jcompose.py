@@ -192,6 +192,45 @@ class TestInclude(TempFilesMixin, unittest.TestCase):
 
 
 ########################################
+# Errors shared by @include and @ref
+########################################
+
+@requires_jq
+class TestDirectiveErrors(TempFilesMixin, unittest.TestCase):
+
+    DATA = {"list": [1, 2], "n": 1, "off": False, "empty": []}
+
+    def compose_both(self, filt, **local):
+        """Yields a callable for the same filter used by @include and by @ref."""
+        self.write("data.json", self.DATA)
+        yield lambda: self.compose("t.json", {
+            "out": {"@include": f"data.json::{filt}", **local}})["out"]
+        yield lambda: self.compose("t.json", {
+            **self.DATA, "out": {"@ref": filt, **local}})["out"]
+
+    def test_missing_key_raises(self):
+        for filt in (".typo", ".typo.deeper", "empty"):
+            for compose in self.compose_both(filt):
+                with self.assertRaisesRegex(RuntimeError, "selects nothing"):
+                    compose()
+
+    def test_falsy_values_and_defaults_are_accepted(self):
+        for filt, expected in ((".off", False), (".empty", []), (".typo // 5", 5)):
+            for compose in self.compose_both(filt):
+                self.assertEqual(compose(), expected)
+
+    def test_local_keys_next_to_non_object_raise(self):
+        for filt in (".list", ".n"):
+            for compose in self.compose_both(filt, extra=9):
+                with self.assertRaisesRegex(RuntimeError, "cannot merge local keys"):
+                    compose()
+
+    def test_replace_mode_still_ignores_local_keys(self):
+        for compose in self.compose_both(".list(replace)", extra=9):
+            self.assertEqual(compose(), [1, 2])
+
+
+########################################
 # @ref (same-file references)
 ########################################
 
@@ -281,9 +320,9 @@ class TestRef(TempFilesMixin, unittest.TestCase):
         })
         self.assertEqual(result["world"], {"name": "Earth", "size": 300})
 
-    def test_ref_missing_path_gives_null(self):
-        result = self.compose("template.json", {"x": {"@ref": ".does_not_exist"}})
-        self.assertIsNone(result["x"])
+    def test_missing_ref_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "selects nothing"):
+            self.compose("template.json", {"x": {"@ref": ".does_not_exist"}})
 
     def test_ref_cycle_detected(self):
         with self.assertRaisesRegex(RuntimeError, "Circular @ref"):

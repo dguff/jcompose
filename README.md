@@ -227,3 +227,8 @@ Notes:
 - Inside an included file, `@ref` refers to *that* file's root, not to the file including it.
 - As with `@include`, a trailing `(replace)` discards the local keys: `{"@ref": ".defaults(replace)"}`.
 - A filter that computes over a region containing unresolved `@ref`s (e.g. `.list | length` where `.list` holds `@ref` nodes) sees the placeholders, not the resolved values.
+---
+### Errors
+Composition stops with an error, for both `@include` and `@ref`, when:
+- the filter selects nothing (a `null` or empty result), which usually means a typo in a key. For optional values, give a default: `{"@ref": ".temp // 87"}`.
+- local keys are written next to a directive that gives a list or a scalar, since they can only be merged into an object.
